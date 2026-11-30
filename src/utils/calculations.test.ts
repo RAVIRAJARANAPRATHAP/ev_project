@@ -121,3 +121,56 @@ test('getVerifiedRealStationsFallback returns real EV charging stations sorted b
   assert.ok(stations[0].chargers.length >= 2);
 });
 
+test('evaluatePasswordStrength and validateRegistrationInput enforce registration rules', async () => {
+  const {
+    evaluatePasswordStrength,
+    validateRegistrationInput,
+    resolveRouteGuard,
+  } = await import('./authValidation');
+
+  const shortStrength = evaluatePasswordStrength('abc');
+  assert.equal(shortStrength.score, 0);
+  assert.equal(shortStrength.label, 'Too short');
+
+  const strongStrength = evaluatePasswordStrength('ChargeSpot#2026');
+  assert.equal(strongStrength.score, 4);
+  assert.equal(strongStrength.label, 'Strong');
+
+  const mismatchErr = validateRegistrationInput({
+    fullName: 'Ravi Raja',
+    email: 'ravi@example.com',
+    password: 'ChargeSpot#2026',
+    confirmPassword: 'DifferentPassword',
+    acceptedTerms: true,
+  });
+  assert.ok(mismatchErr?.includes('do not match'));
+
+  const validErr = validateRegistrationInput({
+    fullName: 'Ravi Raja',
+    email: 'ravi@example.com',
+    password: 'ChargeSpot#2026',
+    confirmPassword: 'ChargeSpot#2026',
+    acceptedTerms: true,
+  });
+  assert.equal(validErr, null);
+
+  // Route guard checks
+  assert.deepEqual(
+    resolveRouteGuard({ route: '/discover', isAuthenticated: false, isAdmin: false }),
+    { allowed: false, redirectTo: '/login' }
+  );
+  assert.deepEqual(
+    resolveRouteGuard({ route: '/login', isAuthenticated: true, isAdmin: false }),
+    { allowed: false, redirectTo: '/discover' }
+  );
+  assert.deepEqual(
+    resolveRouteGuard({ route: '/admin', isAuthenticated: true, isAdmin: false }),
+    { allowed: false, redirectTo: '/discover' }
+  );
+  assert.deepEqual(
+    resolveRouteGuard({ route: '/admin', isAuthenticated: true, isAdmin: true }),
+    { allowed: true, redirectTo: null }
+  );
+});
+
+

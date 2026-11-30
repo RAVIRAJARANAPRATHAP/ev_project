@@ -1,7 +1,15 @@
 import {
+  browserLocalPersistence,
+  browserSessionPersistence,
+  createUserWithEmailAndPassword,
   onAuthStateChanged,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  setPersistence,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
+  updateProfile,
   User as FirebaseUser,
 } from 'firebase/auth';
 import {
@@ -44,6 +52,58 @@ export const authService = {
   },
 
   /**
+   * Signs in an existing user with Email and Password.
+   */
+  async signInWithEmail(
+    email: string,
+    password: string,
+    rememberMe = true
+  ): Promise<UserProfile> {
+    try {
+      await setPersistence(
+        auth,
+        rememberMe ? browserLocalPersistence : browserSessionPersistence
+      );
+    } catch {
+      // Ignore persistence environment fallback
+    }
+    const credential = await signInWithEmailAndPassword(auth, email.trim(), password);
+    return await this.ensureUserProfile(credential.user);
+  },
+
+  /**
+   * Registers a new user with Full Name, Email, and Password in Firebase Auth,
+   * updates their display name, sends a verification email, and syncs their profile.
+   */
+  async registerWithEmail(
+    fullName: string,
+    email: string,
+    password: string
+  ): Promise<UserProfile> {
+    const cleanName = fullName.trim().slice(0, 100);
+    const cleanEmail = email.trim();
+    const credential = await createUserWithEmailAndPassword(auth, cleanEmail, password);
+    try {
+      await updateProfile(credential.user, { displayName: cleanName });
+    } catch {
+      // Non-fatal profile metadata update
+    }
+    try {
+      await sendEmailVerification(credential.user);
+    } catch {
+      // Non-fatal verification email trigger
+    }
+    return await this.ensureUserProfile(credential.user, cleanName);
+  },
+
+  /**
+   * Sends a Firebase password reset email to the provided address.
+   */
+  async sendPasswordReset(email: string): Promise<void> {
+    await sendPasswordResetEmail(auth, email.trim());
+  },
+
+  /**
    * Signs out the current Firebase user.
    */
   async logout(): Promise<void> {
@@ -54,14 +114,27 @@ export const authService = {
    * Resolves or creates the Firestore user document at /users/{uid}.
    * Automatically assigns 'admin' role to BOOTSTRAPPED_ADMIN_EMAIL.
    */
-  async ensureUserProfile(fbUser: FirebaseUser): Promise<UserProfile> {
+  async ensureUserProfile(
+    fbUser: FirebaseUser,
+    customDisplayName?: string
+  ): Promise<UserProfile> {
     const userPath = `users/${fbUser.uid}`;
     const userRef = doc(db, 'users', fbUser.uid);
 
+    const isBootstrapAdmin =
+      fbUser.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
+    const fallbackRole: UserRole = isBootstrapAdmin ? 'admin' : 'user';
+    const fallbackDisplayName = (
+      customDisplayName ||
+      fbUser.displayName ||
+      fbUser.email?.split('@')[0] ||
+      'EV Driver'
+    ).slice(0, 100);
+    const fallbackEmail = (fbUser.email || 'user@example.com').slice(0, 200);
+    const fallbackPhotoURL = (fbUser.photoURL || '').slice(0, 500);
+
     try {
       const snap = await getDoc(userRef);
-      const isBootstrapAdmin =
-        fbUser.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
 
       if (snap.exists()) {
         const data = snap.data();
@@ -73,43 +146,49 @@ export const authService = {
 
         return {
           uid: fbUser.uid,
-          email: (data.email || fbUser.email || '').slice(0, 200),
-          displayName: (data.displayName || fbUser.displayName || 'EV Driver').slice(0, 100),
-          photoURL: (data.photoURL || fbUser.photoURL || '').slice(0, 500),
+          email: (data.email || fallbackEmail).slice(0, 200),
+          displayName: (customDisplayName || data.displayName || fallbackDisplayName).slice(
+            0,
+            100
+          ),
+          photoURL: (data.photoURL || fallbackPhotoURL).slice(0, 500),
           role: resolvedRole,
           createdAt: formatTimestamp(data.createdAt),
           updatedAt: formatTimestamp(data.updatedAt),
         };
       }
 
-      const initialRole: UserRole = isBootstrapAdmin ? 'admin' : 'user';
-      const displayName = (
-        fbUser.displayName ||
-        fbUser.email?.split('@')[0] ||
-        'EV Driver'
-      ).slice(0, 100);
-      const email = (fbUser.email || 'user@example.com').slice(0, 200);
-      const photoURL = (fbUser.photoURL || '').slice(0, 500);
-
       await setDoc(userRef, {
         uid: fbUser.uid,
-        email,
-        displayName,
-        photoURL,
-        role: initialRole,
+        email: fallbackEmail,
+        displayName: fallbackDisplayName,
+        photoURL: fallbackPhotoURL,
+        role: fallbackRole,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
 
       return {
         uid: fbUser.uid,
-        email,
-        displayName,
-        photoURL,
-        role: initialRole,
+        email: fallbackEmail,
+        displayName: fallbackDisplayName,
+        photoURL: fallbackPhotoURL,
+        role: fallbackRole,
         createdAt: new Date().toISOString(),
       };
     } catch (error) {
+      // If user registered via email/password and hasn't clicked their verification email yet,
+      // hardened Firestore rules (which mandate email_verified == true) will defer the Firestore doc creation.
+      if (!fbUser.emailVerified) {
+        return {
+          uid: fbUser.uid,
+          email: fallbackEmail,
+          displayName: fallbackDisplayName,
+          photoURL: fallbackPhotoURL,
+          role: fallbackRole,
+          createdAt: new Date().toISOString(),
+        };
+      }
       handleFirestoreError(error, OperationType.WRITE, userPath);
     }
   },
