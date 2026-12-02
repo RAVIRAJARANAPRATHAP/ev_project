@@ -12,6 +12,7 @@ import {
   where,
 } from 'firebase/firestore';
 import {
+  auth,
   BOOTSTRAPPED_ADMIN_EMAIL,
   db,
   handleFirestoreError,
@@ -31,13 +32,14 @@ function formatTimestamp(val: unknown): string {
 export const stationService = {
   /**
    * Subscribes to approved EV charging stations in Firestore.
-   * If currentUser is the bootstrapped admin, subscribes to all stations (including unapproved).
+   * If currentUser is the verified bootstrapped admin, subscribes to all stations (including unapproved).
    */
   subscribeToStations(
     currentUser: UserProfile | null,
     onUpdate: (stations: Station[]) => void
   ): () => void {
     const isBootstrapAdmin =
+      auth.currentUser?.emailVerified === true &&
       currentUser?.email.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
 
     const q = isBootstrapAdmin

@@ -10,6 +10,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import {
+  auth,
   BOOTSTRAPPED_ADMIN_EMAIL,
   db,
   handleFirestoreError,
@@ -63,7 +64,7 @@ export const bookingService = {
   },
 
   /**
-   * Subscribes to the signed-in user's bookings (or all bookings if signed in as the bootstrapped admin).
+   * Subscribes to the signed-in user's bookings (or all bookings if signed in as the verified bootstrapped admin).
    */
   subscribeToBookings(
     currentUser: UserProfile | null,
@@ -75,6 +76,7 @@ export const bookingService = {
     }
 
     const isBootstrapAdmin =
+      auth.currentUser?.emailVerified === true &&
       currentUser.email.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
 
     const q = isBootstrapAdmin

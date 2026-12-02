@@ -9,6 +9,7 @@ import { Loader2, Zap } from 'lucide-react';
 import { AuthModal } from './components/AuthModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AppView, Navbar } from './components/Navbar';
+import { SupportChatbot } from './components/SupportChatbot';
 import { AdminPage } from './pages/AdminPage';
 import { BookingFlowModal } from './pages/BookingFlowModal';
 import { DiscoverPage, LocationPermissionStatus } from './pages/DiscoverPage';
@@ -19,7 +20,10 @@ import { LoginPage } from './pages/LoginPage';
 import { RegisterPage } from './pages/RegisterPage';
 import { authService } from './services/authService';
 import { bookingService } from './services/bookingService';
-import { searchRealEvStationsFromGooglePlaces } from './services/googlePlacesService';
+import {
+  reverseGeocodeCoordinates,
+  searchRealEvStationsFromGooglePlaces,
+} from './services/googlePlacesService';
 import { stationService } from './services/stationService';
 import {
   Booking,
@@ -33,6 +37,16 @@ import {
   normalizeRoutePath,
   resolveRouteGuard,
 } from './utils/authValidation';
+import { calculateDistanceKm } from './utils/calculations';
+import {
+  classifyGpsAccuracy,
+  formatAccuracyMeters,
+  formatGeolocationError,
+  formatRejectedIpEstimateError,
+  isCoarseIpEstimate,
+  parseManualCoordinateInput,
+  UserLocationState,
+} from './utils/gpsLocation';
 
 const GOOGLE_MAPS_API_KEY = String(
   import.meta.env.VITE_GOOGLE_MAPS_API_KEY || ''
@@ -41,6 +55,12 @@ const GOOGLE_MAPS_API_KEY = String(
 const HAS_GOOGLE_MAPS_API_KEY =
   GOOGLE_MAPS_API_KEY.length > 10 &&
   GOOGLE_MAPS_API_KEY !== 'YOUR_GOOGLE_MAPS_API_KEY';
+
+const DEFAULT_FALLBACK_COORDS = {
+  lat: 17.4474,
+  lng: 78.3762,
+  label: 'HITEC City, Hyderabad',
+};
 
 const MapsProviderWrapper: React.FC<{ children: React.ReactNode }> = ({
   children,
@@ -93,23 +113,35 @@ export default function App() {
   const [occupiedSlots, setOccupiedSlots] = useState<OccupiedSlot[]>([]);
   const [users, setUsers] = useState<UserProfile[]>([]);
 
-  // Modal states
-  const [bookingModalStation, setBookingModalStation] = useState<Station | null>(null);
+  // Modal & Sidebar states
+  const [bookingModalStation, setBookingModalStation] =
+    useState<Station | null>(null);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+  const [isSidebarOpen, setIsSidebarOpen] = useState(true);
 
-  // User GPS location & permission state
-  const [userLocation, setUserLocation] = useState<{
-    lat: number;
-    lng: number;
-    label: string;
-  }>({
-    lat: 17.4474,
-    lng: 78.3762,
-    label: 'HITEC City, Hyderabad',
+  // One shared location state for Map Camera, Blue GPS Dot + Accuracy Circle, Station Search, and Distance Calculations
+  const [userLocation, setUserLocation] = useState<UserLocationState>({
+    lat: DEFAULT_FALLBACK_COORDS.lat,
+    lng: DEFAULT_FALLBACK_COORDS.lng,
+    label: DEFAULT_FALLBACK_COORDS.label,
+    accuracyMeters: null,
+    timestamp: null,
+    source: 'default_fallback',
+    accuracyTier: 'none',
+    revision: 0,
   });
+
   const [locating, setLocating] = useState(false);
+  const [isLiveTracking, setIsLiveTracking] = useState(false);
+  const watchIdRef = useRef<number | null>(null);
+  const lastFetchedCoordsRef = useRef<{ lat: number; lng: number } | null>(
+    null
+  );
   const [locationPermission, setLocationPermission] =
-    useState<LocationPermissionStatus>('detecting');
+    useState<LocationPermissionStatus>('prompt');
+  const [locationErrorMessage, setLocationErrorMessage] = useState<
+    string | null
+  >(null);
 
   // Filter state
   const [filters, setFilters] = useState<StationFilterState>({
@@ -132,17 +164,20 @@ export default function App() {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
   }, []);
 
-  const navigateToRoute = useCallback((route: AppRoutePath, replace = false) => {
-    if (typeof window !== 'undefined') {
-      if (replace) {
-        window.history.replaceState({}, '', route);
-      } else if (window.location.pathname !== route) {
-        window.history.pushState({}, '', route);
+  const navigateToRoute = useCallback(
+    (route: AppRoutePath, replace = false) => {
+      if (typeof window !== 'undefined') {
+        if (replace) {
+          window.history.replaceState({}, '', route);
+        } else if (window.location.pathname !== route) {
+          window.history.pushState({}, '', route);
+        }
+        window.scrollTo({ top: 0, behavior: 'smooth' });
       }
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }
-    setCurrentRoute(route);
-  }, []);
+      setCurrentRoute(route);
+    },
+    []
+  );
 
   // Listen to browser Back/Forward navigation
   useEffect(() => {
@@ -167,7 +202,8 @@ export default function App() {
   useEffect(() => {
     const handleQuotaExceeded = () => setGmpQuotaExceeded(true);
     window.addEventListener('gmp-quota-exceeded', handleQuotaExceeded);
-    return () => window.removeEventListener('gmp-quota-exceeded', handleQuotaExceeded);
+    return () =>
+      window.removeEventListener('gmp-quota-exceeded', handleQuotaExceeded);
   }, []);
 
   useEffect(() => {
@@ -217,9 +253,12 @@ export default function App() {
   // 2. Subscribe to Firestore Stations & Occupied Slots
   useEffect(() => {
     if (!isAuthReady) return;
-    const unsubStations = stationService.subscribeToStations(currentUser, (list) => {
-      setFirestoreStations(list);
-    });
+    const unsubStations = stationService.subscribeToStations(
+      currentUser,
+      (list) => {
+        setFirestoreStations(list);
+      }
+    );
     const unsubSlots = bookingService.subscribeToOccupiedSlots((slots) => {
       setOccupiedSlots(slots);
     });
@@ -236,9 +275,12 @@ export default function App() {
       setUsers([]);
       return;
     }
-    const unsubBookings = bookingService.subscribeToBookings(currentUser, (list) => {
-      setBookings(list);
-    });
+    const unsubBookings = bookingService.subscribeToBookings(
+      currentUser,
+      (list) => {
+        setBookings(list);
+      }
+    );
     const unsubUsers = authService.subscribeToAllUsers(currentUser, (list) => {
       setUsers(list);
     });
@@ -256,28 +298,72 @@ export default function App() {
       silent = false
     ) => {
       setIsFetchingLivePlaces(true);
-      const centerCoords = coordsOverride || {
-        lat: userLocation.lat,
-        lng: userLocation.lng,
-      };
+      const parsedManualCoords = !coordsOverride
+        ? parseManualCoordinateInput(areaQuery)
+        : null;
+
+      const centerCoords =
+        coordsOverride ||
+        parsedManualCoords || {
+          lat: userLocation.lat,
+          lng: userLocation.lng,
+        };
+
       try {
+        if (parsedManualCoords) {
+          setUserLocation((prev) => ({
+            lat: parsedManualCoords.lat,
+            lng: parsedManualCoords.lng,
+            label: `Manual Coordinates (${parsedManualCoords.lat.toFixed(
+              4
+            )}, ${parsedManualCoords.lng.toFixed(4)})`,
+            accuracyMeters: null,
+            timestamp: Date.now(),
+            source: 'manual_search',
+            accuracyTier: 'none',
+            revision: prev.revision + 1,
+          }));
+          reverseGeocodeCoordinates(
+            parsedManualCoords.lat,
+            parsedManualCoords.lng
+          )
+            .then((resolvedLabel) => {
+              setUserLocation((curr) =>
+                curr.source === 'manual_search'
+                  ? { ...curr, label: resolvedLabel }
+                  : curr
+              );
+            })
+            .catch(() => {});
+        }
+
         const places = await searchRealEvStationsFromGooglePlaces({
-          queryText: areaQuery,
+          queryText: parsedManualCoords
+            ? 'EV charging station near me'
+            : areaQuery,
           center: centerCoords,
           maxResultCount: 12,
         });
         setLivePlacesStations(places);
+
         if (places.length > 0) {
-          if (!coordsOverride) {
-            setUserLocation({
+          if (!coordsOverride && !parsedManualCoords) {
+            setUserLocation((prev) => ({
               lat: places[0].lat,
               lng: places[0].lng,
-              label: areaQuery,
-            });
+              label: areaQuery.trim(),
+              accuracyMeters: null,
+              timestamp: Date.now(),
+              source: 'manual_search',
+              accuracyTier: 'none',
+              revision: prev.revision + 1,
+            }));
           }
           if (!silent) {
             showToast(
-              `Loaded ${places.length} real EV charging stations near ${areaQuery}.`
+              `Loaded ${places.length} EV charging stations near ${
+                parsedManualCoords ? 'selected coordinates' : areaQuery
+              }.`
             );
           }
         } else if (!silent) {
@@ -292,113 +378,271 @@ export default function App() {
     [userLocation.lat, userLocation.lng, showToast]
   );
 
-  // 5. Auto-Detect Device Location via Browser Permissions & Geolocation API
-  const requestDeviceLocation = useCallback(
-    (isAutoStartup = false) => {
-      if (typeof navigator === 'undefined' || !navigator.geolocation) {
-        setLocationPermission('unsupported');
-        if (!isAutoStartup) {
-          showToast('Geolocation is not supported by your browser.');
-        } else {
-          handleFetchLiveGooglePlaces('Hyderabad', { lat: 17.4474, lng: 78.3762 }, true);
-        }
-        return;
+  // 5. Apply a verified device GPS fix or a manual map pin to the single shared userLocation state
+  const applyLocationUpdate = useCallback(
+    async (params: {
+      lat: number;
+      lng: number;
+      accuracyMeters: number | null;
+      timestamp: number;
+      source: 'device_gps' | 'live_watch' | 'manual_pin';
+      silent?: boolean;
+      forceRefreshPlaces?: boolean;
+    }) => {
+      const {
+        lat,
+        lng,
+        accuracyMeters,
+        timestamp,
+        source,
+        silent = false,
+        forceRefreshPlaces = false,
+      } = params;
+
+      const isGpsSource = source === 'device_gps' || source === 'live_watch';
+      const accuracyTier = isGpsSource
+        ? classifyGpsAccuracy(accuracyMeters)
+        : 'none';
+
+      if (isGpsSource) {
+        setLocationPermission('granted');
+        setLocationErrorMessage(null);
       }
 
-      setLocating(true);
-      navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          setLocating(false);
-          setLocationPermission('granted');
-          const coords = {
-            lat: pos.coords.latitude,
-            lng: pos.coords.longitude,
-          };
-          setUserLocation({
-            lat: coords.lat,
-            lng: coords.lng,
-            label: 'Your Device Location',
+      setUserLocation((prev) => ({
+        lat,
+        lng,
+        label:
+          source === 'manual_pin'
+            ? `Pinned Location (${lat.toFixed(4)}, ${lng.toFixed(4)})`
+            : prev.source === 'device_gps' || prev.source === 'live_watch'
+            ? prev.label
+            : `My Location (${lat.toFixed(4)}, ${lng.toFixed(4)})`,
+        accuracyMeters: isGpsSource ? accuracyMeters : null,
+        timestamp,
+        source,
+        accuracyTier,
+        revision: prev.revision + 1,
+      }));
+
+      reverseGeocodeCoordinates(lat, lng)
+        .then((areaLabel) => {
+          setUserLocation((curr) => {
+            if (
+              Math.abs(curr.lat - lat) < 0.0008 &&
+              Math.abs(curr.lng - lng) < 0.0008
+            ) {
+              return { ...curr, label: areaLabel };
+            }
+            return curr;
           });
-          if (!isAutoStartup) {
-            showToast('Location detected! Loading nearby EV charging stations.');
-          }
-          handleFetchLiveGooglePlaces(
-            'EV charging station near me',
-            coords,
-            isAutoStartup
-          );
-        },
-        (err) => {
-          setLocating(false);
-          if (err.code === err.PERMISSION_DENIED) {
-            setLocationPermission('denied');
-            if (!isAutoStartup) {
-              showToast(
-                'Location permission denied. Please allow location access in your browser site settings.'
-              );
-            }
-          } else {
-            setLocationPermission('prompt');
-            if (!isAutoStartup) {
-              showToast('Could not read GPS signal; showing default Hyderabad area.');
-            }
-          }
-          if (isAutoStartup && firestoreStations.length === 0) {
-            handleFetchLiveGooglePlaces('Hyderabad', { lat: 17.4474, lng: 78.3762 }, true);
-          }
-        },
-        {
-          enableHighAccuracy: true,
-          timeout: 6000,
-          maximumAge: 60000,
-        }
-      );
+        })
+        .catch(() => {});
+
+      const last = lastFetchedCoordsRef.current;
+      const movedKm = last
+        ? calculateDistanceKm(last.lat, last.lng, lat, lng)
+        : 999;
+
+      if (forceRefreshPlaces || !last || movedKm >= 0.25) {
+        lastFetchedCoordsRef.current = { lat, lng };
+        await handleFetchLiveGooglePlaces(
+          'EV charging station near me',
+          { lat, lng },
+          silent
+        );
+      }
     },
-    [firestoreStations.length, handleFetchLiveGooglePlaces, showToast]
+    [handleFetchLiveGooglePlaces]
   );
 
-  // Automatically check permission & request device GPS location on startup
+  // 6. Google Maps-style "My Location" button handler using navigator.geolocation.getCurrentPosition({ enableHighAccuracy: true, maximumAge: 0, timeout: 20000 })
+  // Rejects coarse IP/network location estimates (>1000m) instead of substituting IP coordinates as the current device location.
+  const requestDeviceLocation = useCallback(() => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setLocationPermission('unsupported');
+      const msg = 'Geolocation API is not supported by your browser.';
+      setLocationErrorMessage(msg);
+      showToast(msg);
+      return;
+    }
+
+    setLocating(true);
+    setLocationErrorMessage(null);
+
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setLocating(false);
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        const rawAccuracy = pos.coords.accuracy;
+
+        // Requirement 1 & 7: Remove IP/network-based location as the current device location.
+        // Never silently substitute IP coordinates when precise location is unavailable.
+        if (isCoarseIpEstimate(rawAccuracy)) {
+          const errMsg = formatRejectedIpEstimateError(rawAccuracy);
+          setLocationPermission('unavailable');
+          setLocationErrorMessage(errMsg);
+          showToast(
+            `Precise GPS unavailable (browser returned ±${Math.round(
+              rawAccuracy
+            )}m IP estimate). Click Retry or search manually.`
+          );
+          return;
+        }
+
+        const timestamp =
+          typeof pos.timestamp === 'number' ? pos.timestamp : Date.now();
+        const formattedAcc = formatAccuracyMeters(rawAccuracy);
+
+        showToast(
+          `My Location locked (±${formattedAcc}). Map and nearby stations updated.`
+        );
+
+        void applyLocationUpdate({
+          lat,
+          lng,
+          accuracyMeters: rawAccuracy,
+          timestamp,
+          source: 'device_gps',
+          silent: true,
+          forceRefreshPlaces: true,
+        });
+      },
+      (err) => {
+        setLocating(false);
+        const mappedErr = formatGeolocationError(err);
+        setLocationPermission(mappedErr.status);
+        setLocationErrorMessage(mappedErr.userMessage);
+        showToast(mappedErr.userMessage);
+      },
+      {
+        enableHighAccuracy: true,
+        maximumAge: 0,
+        timeout: 20000,
+      }
+    );
+  }, [applyLocationUpdate, showToast]);
+
+  // 7. Live GPS Watch via navigator.geolocation.watchPosition() ONLY when user enables it. Stop tracking when disabled.
+  const toggleLiveTracking = useCallback(() => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      showToast('Live GPS Watch is not supported by your browser.');
+      return;
+    }
+
+    if (isLiveTracking) {
+      if (watchIdRef.current !== null) {
+        navigator.geolocation.clearWatch(watchIdRef.current);
+        watchIdRef.current = null;
+      }
+      setIsLiveTracking(false);
+      showToast('Live GPS Watch stopped.');
+      return;
+    }
+
+    setIsLiveTracking(true);
+    setLocationErrorMessage(null);
+    showToast('Live GPS Watch started — tracking device movement.');
+
+    const id = navigator.geolocation.watchPosition(
+      (pos) => {
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        const rawAccuracy = pos.coords.accuracy;
+
+        // Reject coarse IP estimates during watchPosition as well
+        if (isCoarseIpEstimate(rawAccuracy)) {
+          const errMsg = formatRejectedIpEstimateError(rawAccuracy);
+          setLocationPermission('unavailable');
+          setLocationErrorMessage(errMsg);
+          return;
+        }
+
+        const timestamp =
+          typeof pos.timestamp === 'number' ? pos.timestamp : Date.now();
+
+        void applyLocationUpdate({
+          lat,
+          lng,
+          accuracyMeters: rawAccuracy,
+          timestamp,
+          source: 'live_watch',
+          silent: true,
+          forceRefreshPlaces: false,
+        });
+      },
+      (err) => {
+        const mappedErr = formatGeolocationError(err);
+        setLocationPermission(mappedErr.status);
+        setLocationErrorMessage(mappedErr.userMessage);
+        if (err.code === 1) {
+          if (watchIdRef.current !== null) {
+            navigator.geolocation.clearWatch(watchIdRef.current);
+            watchIdRef.current = null;
+          }
+          setIsLiveTracking(false);
+          showToast(mappedErr.userMessage);
+        }
+      },
+      {
+        enableHighAccuracy: true,
+        maximumAge: 0,
+        timeout: 20000,
+      }
+    );
+    watchIdRef.current = id;
+  }, [applyLocationUpdate, isLiveTracking, showToast]);
+
+  // Clear watchPosition on unmount
+  useEffect(() => {
+    return () => {
+      if (
+        watchIdRef.current !== null &&
+        typeof navigator !== 'undefined' &&
+        navigator.geolocation
+      ) {
+        navigator.geolocation.clearWatch(watchIdRef.current);
+        watchIdRef.current = null;
+      }
+    };
+  }, []);
+
+  // 8. Manual Map Pin handler (Explicitly labeled as 'manual_pin', never 'device_gps')
+  const handlePinUserLocation = useCallback(
+    (coords: { lat: number; lng: number }) => {
+      showToast(
+        `Manual location pinned at (${coords.lat.toFixed(
+          4
+        )}, ${coords.lng.toFixed(4)}). Updating nearby stations.`
+      );
+      void applyLocationUpdate({
+        lat: coords.lat,
+        lng: coords.lng,
+        accuracyMeters: null,
+        timestamp: Date.now(),
+        source: 'manual_pin',
+        silent: true,
+        forceRefreshPlaces: true,
+      });
+    },
+    [applyLocationUpdate, showToast]
+  );
+
+  // Load initial verified station catalog around default map area on startup without auto-substituting IP coordinates
   useEffect(() => {
     if (!isAuthReady || hasAutoInitializedRef.current) return;
     hasAutoInitializedRef.current = true;
 
-    if (typeof navigator !== 'undefined' && 'permissions' in navigator) {
-      navigator.permissions
-        .query({ name: 'geolocation' as PermissionName })
-        .then((status) => {
-          if (status.state === 'granted') {
-            setLocationPermission('granted');
-            requestDeviceLocation(true);
-          } else if (status.state === 'prompt') {
-            setLocationPermission('prompt');
-            requestDeviceLocation(true);
-          } else {
-            setLocationPermission('denied');
-            if (firestoreStations.length === 0) {
-              handleFetchLiveGooglePlaces('Hyderabad', { lat: 17.4474, lng: 78.3762 }, true);
-            }
-          }
-          status.onchange = () => {
-            if (status.state === 'granted') {
-              setLocationPermission('granted');
-              requestDeviceLocation(false);
-            } else if (status.state === 'denied') {
-              setLocationPermission('denied');
-            }
-          };
-        })
-        .catch(() => {
-          requestDeviceLocation(true);
-        });
-    } else {
-      requestDeviceLocation(true);
-    }
-  }, [
-    isAuthReady,
-    firestoreStations.length,
-    handleFetchLiveGooglePlaces,
-    requestDeviceLocation,
-  ]);
+    void handleFetchLiveGooglePlaces(
+      DEFAULT_FALLBACK_COORDS.label,
+      {
+        lat: DEFAULT_FALLBACK_COORDS.lat,
+        lng: DEFAULT_FALLBACK_COORDS.lng,
+      },
+      true
+    );
+  }, [isAuthReady, handleFetchLiveGooglePlaces]);
 
   // Merge Firestore stations with any live Google Places / verified fallback stations
   const combinedStations: Station[] = React.useMemo(() => {
@@ -416,7 +660,9 @@ export default function App() {
 
   const handleSignInWithGoogle = async () => {
     const profile = await authService.signInWithGoogle();
-    showToast(`Signed in as ${profile.displayName} (${profile.role.toUpperCase()}).`);
+    showToast(
+      `Signed in as ${profile.displayName} (${profile.role.toUpperCase()}).`
+    );
     navigateToRoute('/discover');
   };
 
@@ -425,7 +671,11 @@ export default function App() {
     password: string,
     rememberMe: boolean
   ) => {
-    const profile = await authService.signInWithEmail(email, password, rememberMe);
+    const profile = await authService.signInWithEmail(
+      email,
+      password,
+      rememberMe
+    );
     showToast(`Welcome back, ${profile.displayName}!`);
     navigateToRoute('/discover');
   };
@@ -435,8 +685,14 @@ export default function App() {
     email: string,
     password: string
   ) => {
-    const profile = await authService.registerWithEmail(fullName, email, password);
-    showToast(`Account created! Welcome to ChargeSpot, ${profile.displayName}.`);
+    const profile = await authService.registerWithEmail(
+      fullName,
+      email,
+      password
+    );
+    showToast(
+      `Account created! Welcome to ChargeSpot, ${profile.displayName}.`
+    );
     navigateToRoute('/discover');
   };
 
@@ -541,9 +797,14 @@ export default function App() {
             className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100"
           >
             {gmpQuotaExceeded && (
-              <div className="md:ml-64 bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
+              <div
+                className={`${
+                  isSidebarOpen ? 'md:ml-64' : 'md:ml-0'
+                } bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm transition-all duration-200`}
+              >
                 <span>
-                  Google Maps Platform quota reached. If you are the app owner, visit{' '}
+                  Google Maps Platform quota reached. If you are the app owner,
+                  visit{' '}
                   <a
                     href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
                     target="_blank"
@@ -566,9 +827,15 @@ export default function App() {
               onLogout={handleLogout}
               theme={theme}
               onToggleTheme={toggleTheme}
+              isSidebarOpen={isSidebarOpen}
+              onToggleSidebar={() => setIsSidebarOpen((prev) => !prev)}
             />
 
-            <div className="flex-1 flex flex-col md:pl-64 min-w-0">
+            <div
+              className={`flex-1 flex flex-col min-w-0 transition-all duration-200 ${
+                isSidebarOpen ? 'md:pl-64' : 'md:pl-0'
+              }`}
+            >
               {/* Main Workspace Content */}
               <main className="flex-1">
                 {activeView === 'discover' && (
@@ -578,8 +845,12 @@ export default function App() {
                     onChangeFilters={setFilters}
                     userLocation={userLocation}
                     locationPermission={locationPermission}
-                    onUseMyLocation={() => requestDeviceLocation(false)}
+                    locationErrorMessage={locationErrorMessage}
+                    onUseMyLocation={requestDeviceLocation}
                     locating={locating}
+                    isLiveTracking={isLiveTracking}
+                    onToggleLiveTracking={toggleLiveTracking}
+                    onPinUserLocation={handlePinUserLocation}
                     isFetchingLivePlaces={isFetchingLivePlaces}
                     onFetchLiveGooglePlaces={handleFetchLiveGooglePlaces}
                     currentUser={currentUser}
@@ -614,7 +885,9 @@ export default function App() {
                     onToggleStationApproval={async (st, approved) => {
                       await stationService.setStationApproval(st, approved);
                       showToast(
-                        `${st.name} ${approved ? 'published to map' : 'hidden from map'}.`
+                        `${st.name} ${
+                          approved ? 'published to map' : 'hidden from map'
+                        }.`
                       );
                     }}
                     onDeleteStation={async (stationId) => {
@@ -623,7 +896,9 @@ export default function App() {
                     }}
                     onUpdateUserRole={async (uid, newRole) => {
                       await authService.updateUserRole(uid, newRole);
-                      showToast(`Updated user role to ${newRole.toUpperCase()}.`);
+                      showToast(
+                        `Updated user role to ${newRole.toUpperCase()}.`
+                      );
                     }}
                     onCancelBooking={async (bookingId) => {
                       await bookingService.cancelBooking(bookingId);
@@ -736,6 +1011,16 @@ export default function App() {
             />
           </div>
         )}
+
+        {/* Global ChargeSpot Support & Platform Guide Assistant */}
+        <SupportChatbot
+          currentRoute={currentRoute}
+          activeLocationLabel={userLocation.label}
+          locationSource={userLocation.source}
+          nearbyStationCount={combinedStations.length}
+          isAuthenticated={Boolean(currentUser)}
+          userRole={currentUser?.role}
+        />
       </MapsProviderWrapper>
     </ErrorBoundary>
   );

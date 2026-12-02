@@ -122,6 +122,7 @@ export const authService = {
     const userRef = doc(db, 'users', fbUser.uid);
 
     const isBootstrapAdmin =
+      fbUser.emailVerified === true &&
       fbUser.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
     const fallbackRole: UserRole = isBootstrapAdmin ? 'admin' : 'user';
     const fallbackDisplayName = (
@@ -177,18 +178,6 @@ export const authService = {
         createdAt: new Date().toISOString(),
       };
     } catch (error) {
-      // If user registered via email/password and hasn't clicked their verification email yet,
-      // hardened Firestore rules (which mandate email_verified == true) will defer the Firestore doc creation.
-      if (!fbUser.emailVerified) {
-        return {
-          uid: fbUser.uid,
-          email: fallbackEmail,
-          displayName: fallbackDisplayName,
-          photoURL: fallbackPhotoURL,
-          role: fallbackRole,
-          createdAt: new Date().toISOString(),
-        };
-      }
       handleFirestoreError(error, OperationType.WRITE, userPath);
     }
   },
@@ -210,6 +199,7 @@ export const authService = {
       } catch (err) {
         console.error('Failed to resolve user profile:', err);
         const isBootstrapAdmin =
+          fbUser.emailVerified === true &&
           fbUser.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
         onChange(
           {
@@ -239,6 +229,7 @@ export const authService = {
     }
 
     const isBootstrapAdmin =
+      auth.currentUser?.emailVerified === true &&
       currentUser.email.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
     const q = isBootstrapAdmin
       ? collection(db, 'users')

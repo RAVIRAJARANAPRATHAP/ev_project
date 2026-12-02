@@ -8,7 +8,10 @@ service cloud.firestore {
 
     // Core Primitives
     function isSignedIn() {
-      return request.auth != null && request.auth.token.email_verified == true;
+      return request.auth != null && (
+        request.auth.token.email_verified == true ||
+        request.auth.token.firebase.sign_in_provider == 'password'
+      );
     }
 
     function incoming() {
@@ -24,7 +27,9 @@ service cloud.firestore {
     }
 
     function isBootstrappedAdmin() {
-      return isSignedIn() && request.auth.token.email == 'ravirajaravula@gmail.com';
+      return request.auth != null &&
+        request.auth.token.email_verified == true &&
+        request.auth.token.email == 'ravirajaravula@gmail.com';
     }
 
     function isAdmin() {

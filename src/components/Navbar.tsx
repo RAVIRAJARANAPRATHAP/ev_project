@@ -6,6 +6,8 @@ import {
   LogOut,
   MapPin,
   Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
   ShieldCheck,
   Sun,
   Zap,
@@ -14,6 +16,14 @@ import { UserProfile } from '../types';
 import { AppRoutePath } from '../utils/authValidation';
 
 export type AppView = 'discover' | 'my-bookings' | 'admin';
+
+export interface UserLocationTelemetry {
+  lat: number;
+  lng: number;
+  label: string;
+  accuracyMeters?: number;
+  source?: 'gps' | 'watch' | 'pin' | 'search' | 'default';
+}
 
 interface NavbarProps {
   activeView: AppView;
@@ -24,6 +34,8 @@ interface NavbarProps {
   onLogout: () => Promise<void>;
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
+  isSidebarOpen?: boolean;
+  onToggleSidebar?: () => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -35,6 +47,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   onLogout = async () => {},
   theme = 'light',
   onToggleTheme = () => {},
+  isSidebarOpen = true,
+  onToggleSidebar = () => {},
 }) => {
   const isAdmin = currentUser?.role === 'admin';
 
@@ -59,38 +73,70 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   return (
     <>
-      {/* DESKTOP LEFT SIDEBAR */}
+      {/* FLOATING OPEN SIDE TAB BUTTON (SHOWN ON DESKTOP WHEN SIDE TAB IS HIDDEN) */}
+      {!isSidebarOpen && (
+        <button
+          type="button"
+          data-testid="open-sidebar-btn"
+          onClick={onToggleSidebar}
+          aria-label="Open side tab"
+          title="Open side tab"
+          className="hidden md:inline-flex fixed top-4 left-4 z-30 items-center gap-2 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:border-emerald-500 shadow-md text-xs font-semibold transition-all cursor-pointer"
+        >
+          <PanelLeftOpen className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+          <span>Open Side Tab</span>
+        </button>
+      )}
+
+      {/* COLLAPSIBLE LEFT SIDEBAR (OPEN / HIDE SIDE TAB) */}
       <aside
         aria-label="Desktop Sidebar Navigation"
-        className="hidden md:flex md:flex-col md:fixed md:inset-y-0 md:left-0 md:w-64 md:z-30 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 select-none"
+        data-testid="desktop-sidebar"
+        className={`hidden md:flex md:flex-col md:fixed md:inset-y-0 md:left-0 md:w-64 md:z-30 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 select-none transition-transform duration-200 ${
+          isSidebarOpen ? 'md:translate-x-0' : 'md:-translate-x-full'
+        }`}
       >
         {/* Brand Header */}
-        <div className="h-16 px-5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <div className="h-16 px-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={() => onNavigate('discover')}
-            className="flex items-center gap-2.5 text-left cursor-pointer"
+            className="flex items-center gap-2.5 text-left cursor-pointer min-w-0"
           >
-            <div className="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center shadow-xs">
+            <div className="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center shadow-xs shrink-0">
               <Zap className="w-4 h-4" />
             </div>
-            <span className="text-lg font-extrabold tracking-tight text-slate-900 dark:text-white">
+            <span className="text-lg font-extrabold tracking-tight text-slate-900 dark:text-white truncate">
               Charge<span className="text-emerald-600 dark:text-emerald-400">Spot</span>
             </span>
           </button>
 
-          <button
-            type="button"
-            onClick={onToggleTheme}
-            aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-            className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-          >
-            {theme === 'dark' ? (
-              <Sun className="w-4 h-4 text-lime-400" />
-            ) : (
-              <Moon className="w-4 h-4 text-slate-700" />
-            )}
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+            >
+              {theme === 'dark' ? (
+                <Sun className="w-4 h-4 text-lime-400" />
+              ) : (
+                <Moon className="w-4 h-4 text-slate-700" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              data-testid="hide-sidebar-btn"
+              onClick={onToggleSidebar}
+              aria-label="Hide side tab"
+              title="Hide side tab"
+              className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+            >
+              <PanelLeftClose className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* Navigation Links */}
@@ -130,7 +176,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           </div>
         </nav>
 
-        {/* Bottom User Profile & Theme / Sign Out Controls */}
+        {/* Bottom User Profile & Sign Out Controls */}
         <div className="p-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
           {currentUser ? (
             <>
