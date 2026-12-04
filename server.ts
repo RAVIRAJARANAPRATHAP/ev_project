@@ -356,12 +356,30 @@ async function getMailTransporter(): Promise<{
   transporter: MailTransporter | null;
   mode: 'smtp' | 'ethereal_smtp' | 'app_default_mailer';
 }> {
-  const smtpHost = process.env.SMTP_HOST?.trim();
-  const smtpUser = process.env.SMTP_USER?.trim();
-  const smtpPass = process.env.SMTP_PASS?.trim();
-  const smtpPort = Number(process.env.SMTP_PORT) || 587;
+  const smtpHost = (
+    process.env.CHARGESPOT_SMTP_HOST ||
+    process.env.SMTP_HOST ||
+    ''
+  ).trim();
+  const smtpUser = (
+    process.env.CHARGESPOT_SMTP_USER ||
+    process.env.SMTP_USER ||
+    ''
+  ).trim();
+  const smtpPass = (
+    process.env.CHARGESPOT_SMTP_PASS ||
+    process.env.SMTP_PASS ||
+    ''
+  ).trim();
+  const smtpPort =
+    Number(process.env.CHARGESPOT_SMTP_PORT || process.env.SMTP_PORT) || 587;
 
-  if (smtpHost && smtpUser && smtpPass) {
+  const isRealSmtpConfigured =
+    Boolean(smtpHost && smtpUser && smtpPass) &&
+    smtpUser !== 'YOUR_SMTP_EMAIL' &&
+    smtpPass !== 'YOUR_SMTP_APP_PASSWORD';
+
+  if (isRealSmtpConfigured && smtpHost && smtpUser && smtpPass) {
     const transporter = nodemailer.createTransport({
       host: smtpHost,
       port: smtpPort,
@@ -416,8 +434,11 @@ async function dispatchAppEmail(params: {
     1000 + Math.random() * 9000
   )}`;
   const fromAddress =
-    process.env.SMTP_FROM?.trim() ||
-    'ChargeSpot EV Network <no-reply@chargespot.in>';
+    (
+      process.env.CHARGESPOT_SMTP_FROM ||
+      process.env.SMTP_FROM ||
+      ''
+    ).trim() || 'ChargeSpot EV Network <no-reply@chargespot.in>';
 
   let externalPreviewUrl: string | null = null;
   let deliveryMode: StoredEmailRecord['deliveryMode'] = 'app_default_mailer';
