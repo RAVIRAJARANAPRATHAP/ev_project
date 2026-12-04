@@ -33,6 +33,17 @@ import {
   OperationType,
 } from '../firebase';
 import { UserProfile, UserRole } from '../types';
+import { emailService } from './emailService';
+
+const dispatchedWelcomeUids = new Set<string>();
+
+function triggerDefaultWelcomeEmailOnce(profile: Pick<UserProfile, 'uid' | 'email' | 'displayName'>): void {
+  if (!profile.uid || !profile.email || dispatchedWelcomeUids.has(profile.uid)) {
+    return;
+  }
+  dispatchedWelcomeUids.add(profile.uid);
+  void emailService.sendWelcomeEmail(profile);
+}
 
 function formatTimestamp(val: unknown): string {
   if (val instanceof Timestamp) {
@@ -73,7 +84,8 @@ export const authService = {
 
   /**
    * Registers a new user with Full Name, Email, and Password in Firebase Auth,
-   * updates their display name, sends a verification email, and syncs their profile.
+   * updates their display name, sends a verification email, triggers the default
+   * ChargeSpot Welcome Email, and syncs their profile.
    */
   async registerWithEmail(
     fullName: string,
@@ -93,7 +105,9 @@ export const authService = {
     } catch {
       // Non-fatal verification email trigger
     }
-    return await this.ensureUserProfile(credential.user, cleanName);
+    const profile = await this.ensureUserProfile(credential.user, cleanName);
+    triggerDefaultWelcomeEmailOnce(profile);
+    return profile;
   },
 
   /**
@@ -112,7 +126,8 @@ export const authService = {
 
   /**
    * Resolves or creates the Firestore user document at /users/{uid}.
-   * Automatically assigns 'admin' role to BOOTSTRAPPED_ADMIN_EMAIL.
+   * Automatically assigns 'admin' role to BOOTSTRAPPED_ADMIN_EMAIL and dispatches
+   * the default ChargeSpot Welcome Email whenever a new user document is created.
    */
   async ensureUserProfile(
     fbUser: FirebaseUser,
@@ -169,7 +184,7 @@ export const authService = {
         updatedAt: serverTimestamp(),
       });
 
-      return {
+      const newProfile: UserProfile = {
         uid: fbUser.uid,
         email: fallbackEmail,
         displayName: fallbackDisplayName,
@@ -177,6 +192,11 @@ export const authService = {
         role: fallbackRole,
         createdAt: new Date().toISOString(),
       };
+
+      // Send default app Welcome Email for every newly registered user
+      triggerDefaultWelcomeEmailOnce(newProfile);
+
+      return newProfile;
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, userPath);
     }

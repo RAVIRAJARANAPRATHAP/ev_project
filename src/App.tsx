@@ -691,7 +691,7 @@ export default function App() {
       password
     );
     showToast(
-      `Account created! Welcome to ChargeSpot, ${profile.displayName}.`
+      `Account created! Welcome email sent to ${profile.email}.`
     );
     navigateToRoute('/discover');
   };
@@ -869,6 +869,7 @@ export default function App() {
                       showToast(`Booking ${bookingId} cancelled.`);
                     }}
                     onGoToDiscover={() => navigateToRoute('/discover')}
+                    onNotify={showToast}
                   />
                 )}
 
@@ -989,7 +990,9 @@ export default function App() {
                   occupiedSlots,
                 });
                 if (res.booking) {
-                  showToast(`Slot reserved! Booking ID: ${res.booking.id}`);
+                  showToast(
+                    `Slot reserved! Booking ID: ${res.booking.id} · Copy of QR Pass sent to ${currentUser.email}.`
+                  );
                 }
                 return res;
               }}

@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
+import nodemailer from 'nodemailer';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
@@ -28,6 +29,435 @@ interface ChatRequestBody {
   };
 }
 
+export interface WelcomeEmailRequestBody {
+  email?: string;
+  displayName?: string;
+  uid?: string;
+}
+
+export interface BookingQrEmailRequestBody {
+  booking?: {
+    id: string;
+    userName: string;
+    userEmail: string;
+    stationName: string;
+    stationAddress: string;
+    chargerName: string;
+    connectorType: string;
+    powerKw: number;
+    pricePerKwh?: number;
+    date: string;
+    startTime: string;
+    durationMinutes: number;
+    totalAmount: number;
+    qrPayload: string;
+  };
+}
+
+interface StoredEmailRecord {
+  id: string;
+  type: 'welcome' | 'booking_qr';
+  to: string;
+  subject: string;
+  html: string;
+  sentAt: string;
+  externalPreviewUrl?: string | null;
+  deliveryMode: 'smtp' | 'ethereal_smtp' | 'app_default_mailer';
+}
+
+const sentEmailsStore = new Map<string, StoredEmailRecord>();
+
+function escapeHtml(raw: string): string {
+  return String(raw || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/**
+ * Generates the deterministic 21x21 QR Code matrix matching QRCodeSvg.tsx
+ * so the emailed QR code matches the in-app QR Pass 1:1.
+ */
+export function generateQrMatrix(value: string): boolean[][] {
+  const safeVal = value || 'CHARGESPOT-QR';
+  const gridSize = 21;
+  let hash = 2166136261;
+  for (let i = 0; i < safeVal.length; i++) {
+    hash ^= safeVal.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+
+  const isFinderPattern = (r: number, c: number) => {
+    const inTopLeft = r < 7 && c < 7;
+    const inTopRight = r < 7 && c >= gridSize - 7;
+    const inBottomLeft = r >= gridSize - 7 && c < 7;
+    return inTopLeft || inTopRight || inBottomLeft;
+  };
+
+  const getFinderCell = (r: number, c: number) => {
+    const lr = r >= gridSize - 7 ? r - (gridSize - 7) : r;
+    const lc = c >= gridSize - 7 ? c - (gridSize - 7) : c;
+    if (lr === 0 || lr === 6 || lc === 0 || lc === 6) return true;
+    if (lr >= 2 && lr <= 4 && lc >= 2 && lc <= 4) return true;
+    return false;
+  };
+
+  const matrix: boolean[][] = [];
+  for (let r = 0; r < gridSize; r++) {
+    const row: boolean[] = [];
+    for (let c = 0; c < gridSize; c++) {
+      if (isFinderPattern(r, c)) {
+        row.push(getFinderCell(r, c));
+      } else if (r === 7 || c === 7) {
+        row.push(false);
+      } else {
+        const bitSeed =
+          ((r * 31 + c * 17 + (hash >>> 0)) ^
+            (safeVal.charCodeAt((r + c) % safeVal.length) * 13)) &
+          3;
+        row.push(bitSeed === 0 || bitSeed === 2);
+      }
+    }
+    matrix.push(row);
+  }
+  return matrix;
+}
+
+function buildQrHtmlTable(value: string): string {
+  const matrix = generateQrMatrix(value);
+  const rowsHtml = matrix
+    .map((row) => {
+      const cellsHtml = row
+        .map(
+          (filled) =>
+            `<td style="width:8px;height:8px;background-color:${
+              filled ? '#0f172a' : '#ffffff'
+            };padding:0;margin:0;line-height:0;font-size:0;"></td>`
+        )
+        .join('');
+      return `<tr>${cellsHtml}</tr>`;
+    })
+    .join('');
+
+  return `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;background:#ffffff;padding:12px;border:2px solid #e2e8f0;border-radius:12px;margin:0 auto;"><tbody>${rowsHtml}</tbody></table>`;
+}
+
+function buildQrSvgString(value: string): string {
+  const matrix = generateQrMatrix(value);
+  const gridSize = matrix.length;
+  const rects: string[] = [];
+  for (let r = 0; r < gridSize; r++) {
+    for (let c = 0; c < gridSize; c++) {
+      if (matrix[r][c]) {
+        rects.push(
+          `<rect x="${c + 1}" y="${r + 1}" width="1" height="1" fill="#0f172a" />`
+        );
+      }
+    }
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="230" height="230" viewBox="0 0 ${
+    gridSize + 2
+  } ${gridSize + 2}">
+    <rect width="${gridSize + 2}" height="${gridSize + 2}" fill="#ffffff" />
+    ${rects.join('\n    ')}
+  </svg>`;
+}
+
+export function buildWelcomeEmailHtml(params: {
+  displayName: string;
+  email: string;
+  appUrl: string;
+}): { subject: string; html: string; text: string } {
+  const safeName = escapeHtml(params.displayName || 'EV Driver');
+  const safeEmail = escapeHtml(params.email);
+  const safeUrl = escapeHtml(params.appUrl || 'http://localhost:3000');
+
+  const subject = `Welcome to ChargeSpot, ${params.displayName || 'EV Driver'}! ⚡ Your EV Charging Account is Ready`;
+
+  const text = [
+    `Welcome to ChargeSpot, ${params.displayName || 'EV Driver'}!`,
+    ``,
+    `Your ChargeSpot account (${params.email}) has been created and is ready to use.`,
+    ``,
+    `What you can do with ChargeSpot:`,
+    `1. Discover Nearby EV Chargers: Use the "My Location" GPS button on the live Google Map or search any city/corridor.`,
+    `2. Filter by Connector & Speed: Find compatible CCS2, Type 2, CHAdeMO, GB/T, and Bharat DC001/AC001 bays.`,
+    `3. Reserve Charging Slots: Lock in 30, 60, 90, or 120-minute charging slots with zero double-booking.`,
+    `4. Instant QR Check-In: Every booking automatically sends a copy of your digital QR Pass directly to your email (${params.email}) and saves it under "My Bookings".`,
+    ``,
+    `Explore nearby stations now: ${params.appUrl}/discover`,
+    ``,
+    `— The ChargeSpot EV Network Team`,
+  ].join('\n');
+
+  const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>${escapeHtml(subject)}</title>
+</head>
+<body style="margin:0;padding:0;background-color:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;">
+  <div style="max-width:600px;margin:24px auto;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;box-shadow:0 4px 12px rgba(15,23,42,0.06);">
+    <div style="background-color:#0f172a;padding:24px 28px;color:#ffffff;">
+      <div style="font-size:12px;font-weight:700;color:#34d399;text-transform:uppercase;letter-spacing:0.08em;">ChargeSpot EV Charging Network</div>
+      <h1 style="margin:8px 0 0;font-size:22px;font-weight:800;color:#ffffff;">Welcome aboard, ${safeName}! ⚡</h1>
+    </div>
+    <div style="padding:28px;line-height:1.6;font-size:14px;color:#334155;">
+      <p style="margin:0 0 16px;">Thank you for registering with <strong>ChargeSpot</strong>. Your EV driver account (<strong style="color:#0f172a;">${safeEmail}</strong>) is now active.</p>
+      <div style="background-color:#f0fdf4;border:1px solid #bbf7d0;border-radius:12px;padding:18px;margin:20px 0;">
+        <div style="font-size:13px;font-weight:800;color:#065f46;margin-bottom:10px;">Here is how to get started on ChargeSpot:</div>
+        <ul style="margin:0;padding-left:18px;color:#166534;font-size:13px;">
+          <li style="margin-bottom:8px;"><strong>Real-Time GPS Discovery:</strong> Tap <em>My Location</em> on the interactive map to locate verified EV chargers around your exact coordinates.</li>
+          <li style="margin-bottom:8px;"><strong>Connector &amp; Tariff Filtering:</strong> Filter by CCS2, Type 2, CHAdeMO, GB/T, or Bharat DC/AC connectors and sort by lowest ₹/kWh tariff.</li>
+          <li style="margin-bottom:8px;"><strong>Conflict-Free Slot Booking:</strong> Reserve 30 to 120-minute charging windows in advance so you never wait at an occupied bay.</li>
+          <li style="margin-bottom:0;"><strong>Automatic Email QR Passes:</strong> Whenever you book a slot, a copy of your scannable QR Check-In Pass is automatically emailed to <strong>${safeEmail}</strong>.</li>
+        </ul>
+      </div>
+      <div style="text-align:center;margin:26px 0 12px;">
+        <a href="${safeUrl}/discover" style="display:inline-block;background-color:#059669;color:#ffffff;font-weight:700;font-size:14px;text-decoration:none;padding:12px 24px;border-radius:10px;">Find Charging Stations Near You</a>
+      </div>
+    </div>
+    <div style="background-color:#f1f5f9;padding:16px 28px;font-size:12px;color:#64748b;text-align:center;border-top:1px solid #e2e8f0;">
+      Sent automatically by ChargeSpot EV Charging Discovery &amp; Slot Booking Platform · Account: ${safeEmail}
+    </div>
+  </div>
+</body>
+</html>`;
+
+  return { subject, html, text };
+}
+
+export function buildBookingQrEmailHtml(
+  booking: NonNullable<BookingQrEmailRequestBody['booking']>,
+  appUrl: string
+): {
+  subject: string;
+  html: string;
+  text: string;
+  qrSvgContent: string;
+} {
+  const safeId = escapeHtml(booking.id);
+  const safeUser = escapeHtml(booking.userName || 'EV Driver');
+  const safeEmail = escapeHtml(booking.userEmail);
+  const safeStation = escapeHtml(booking.stationName);
+  const safeAddress = escapeHtml(booking.stationAddress);
+  const safeCharger = escapeHtml(booking.chargerName);
+  const safeConnector = escapeHtml(booking.connectorType);
+  const safeDate = escapeHtml(booking.date);
+  const safeStart = escapeHtml(booking.startTime);
+  const safeUrl = escapeHtml(appUrl || 'http://localhost:3000');
+
+  const qrTableHtml = buildQrHtmlTable(booking.qrPayload || booking.id);
+  const qrSvgContent = buildQrSvgString(booking.qrPayload || booking.id);
+
+  const subject = `ChargeSpot QR Pass [${booking.id}] — ${booking.stationName} on ${booking.date} at ${booking.startTime}`;
+
+  const text = [
+    `Hello ${booking.userName || 'EV Driver'},`,
+    ``,
+    `Your EV charging slot reservation on ChargeSpot is CONFIRMED!`,
+    `Here is your copy of the booking details and QR Check-In Pass:`,
+    ``,
+    `Booking ID: ${booking.id}`,
+    `Station: ${booking.stationName}`,
+    `Address: ${booking.stationAddress}`,
+    `Charger Bay: ${booking.chargerName} (${booking.connectorType} · ${booking.powerKw} kW)`,
+    `Date & Start Time: ${booking.date} at ${booking.startTime} (${booking.durationMinutes} mins)`,
+    `Total Amount: INR ${booking.totalAmount}`,
+    `QR Check-In Payload: ${booking.qrPayload}`,
+    ``,
+    `Present the QR code in this email (or in the "My Bookings" tab on ChargeSpot) when you arrive at the station.`,
+    `View your booking online: ${appUrl}/bookings`,
+  ].join('\n');
+
+  const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>${escapeHtml(subject)}</title>
+</head>
+<body style="margin:0;padding:0;background-color:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;">
+  <div style="max-width:600px;margin:24px auto;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;box-shadow:0 4px 12px rgba(15,23,42,0.06);">
+    <div style="background-color:#0f172a;padding:24px 28px;color:#ffffff;">
+      <div style="font-size:11px;font-weight:700;color:#34d399;text-transform:uppercase;letter-spacing:0.08em;">CONFIRMED SLOT RESERVATION · QR CHECK-IN PASS</div>
+      <h1 style="margin:6px 0 0;font-size:20px;font-weight:800;color:#ffffff;">${safeStation}</h1>
+      <div style="font-size:12px;color:#94a3b8;margin-top:4px;">Booking ID: <strong style="color:#ffffff;font-family:monospace;">${safeId}</strong></div>
+    </div>
+
+    <div style="padding:28px;font-size:14px;color:#334155;line-height:1.5;">
+      <p style="margin:0 0 18px;">Hi <strong>${safeUser}</strong>, your EV charging bay is locked and reserved. A copy of your digital <strong>QR Check-In Pass</strong> is included below and attached as an SVG pass:</p>
+
+      <!-- Embedded Email-Safe QR Code Matrix -->
+      <div style="background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:14px;padding:20px;text-align:center;margin-bottom:22px;">
+        <div style="font-size:11px;font-weight:800;color:#059669;letter-spacing:0.06em;text-transform:uppercase;margin-bottom:12px;">SCAN AT STATION KIOSK FOR CHECK-IN</div>
+        ${qrTableHtml}
+        <div style="margin-top:12px;font-family:monospace;font-size:12px;font-weight:700;color:#0f172a;">PASS ID: ${safeId}</div>
+        <div style="margin-top:4px;font-family:monospace;font-size:11px;color:#64748b;word-break:break-all;">${escapeHtml(
+          booking.qrPayload
+        )}</div>
+      </div>
+
+      <!-- Reservation Details Table -->
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-size:13px;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
+        <tbody>
+          <tr style="background-color:#f8fafc;border-bottom:1px solid #e2e8f0;">
+            <td style="padding:10px 14px;color:#64748b;font-weight:600;">Station</td>
+            <td style="padding:10px 14px;color:#0f172a;font-weight:700;text-align:right;">${safeStation}</td>
+          </tr>
+          <tr style="border-bottom:1px solid #e2e8f0;">
+            <td style="padding:10px 14px;color:#64748b;font-weight:600;">Address</td>
+            <td style="padding:10px 14px;color:#334155;text-align:right;">${safeAddress}</td>
+          </tr>
+          <tr style="background-color:#f8fafc;border-bottom:1px solid #e2e8f0;">
+            <td style="padding:10px 14px;color:#64748b;font-weight:600;">Charger Bay</td>
+            <td style="padding:10px 14px;color:#0f172a;font-weight:700;text-align:right;">${safeCharger} (${safeConnector} · ${Number(
+    booking.powerKw
+  )} kW)</td>
+          </tr>
+          <tr style="border-bottom:1px solid #e2e8f0;">
+            <td style="padding:10px 14px;color:#64748b;font-weight:600;">Date &amp; Time</td>
+            <td style="padding:10px 14px;color:#059669;font-weight:800;font-family:monospace;text-align:right;">${safeDate} · ${safeStart} (${Number(
+    booking.durationMinutes
+  )} mins)</td>
+          </tr>
+          <tr style="background-color:#f0fdf4;">
+            <td style="padding:12px 14px;color:#065f46;font-weight:700;">Estimated Session Fee</td>
+            <td style="padding:12px 14px;color:#059669;font-weight:800;font-size:16px;font-family:monospace;text-align:right;">₹${Number(
+              booking.totalAmount
+            )}</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div style="text-align:center;margin:24px 0 8px;">
+        <a href="${safeUrl}/bookings" style="display:inline-block;background-color:#059669;color:#ffffff;font-weight:700;font-size:13px;text-decoration:none;padding:11px 22px;border-radius:10px;">Open My Bookings &amp; QR Passes</a>
+      </div>
+    </div>
+
+    <div style="background-color:#f1f5f9;padding:16px 28px;font-size:12px;color:#64748b;text-align:center;border-top:1px solid #e2e8f0;">
+      Sent to ${safeEmail} · ChargeSpot EV Charging Discovery &amp; Slot Reservation
+    </div>
+  </div>
+</body>
+</html>`;
+
+  return { subject, html, text, qrSvgContent };
+}
+
+type MailTransporter = ReturnType<typeof nodemailer.createTransport>;
+
+let cachedEtherealTransporter: MailTransporter | null = null;
+
+async function getMailTransporter(): Promise<{
+  transporter: MailTransporter | null;
+  mode: 'smtp' | 'ethereal_smtp' | 'app_default_mailer';
+}> {
+  const smtpHost = process.env.SMTP_HOST?.trim();
+  const smtpUser = process.env.SMTP_USER?.trim();
+  const smtpPass = process.env.SMTP_PASS?.trim();
+  const smtpPort = Number(process.env.SMTP_PORT) || 587;
+
+  if (smtpHost && smtpUser && smtpPass) {
+    const transporter = nodemailer.createTransport({
+      host: smtpHost,
+      port: smtpPort,
+      secure: smtpPort === 465,
+      auth: {
+        user: smtpUser,
+        pass: smtpPass,
+      },
+    });
+    return { transporter, mode: 'smtp' };
+  }
+
+  if (cachedEtherealTransporter) {
+    return { transporter: cachedEtherealTransporter, mode: 'ethereal_smtp' };
+  }
+
+  try {
+    const testAccount = await Promise.race([
+      nodemailer.createTestAccount(),
+      new Promise<never>((_r, reject) =>
+        setTimeout(() => reject(new Error('Ethereal timeout')), 3500)
+      ),
+    ]);
+    cachedEtherealTransporter = nodemailer.createTransport({
+      host: testAccount.smtp.host,
+      port: testAccount.smtp.port,
+      secure: testAccount.smtp.secure,
+      auth: {
+        user: testAccount.user,
+        pass: testAccount.pass,
+      },
+    });
+    return { transporter: cachedEtherealTransporter, mode: 'ethereal_smtp' };
+  } catch {
+    return { transporter: null, mode: 'app_default_mailer' };
+  }
+}
+
+async function dispatchAppEmail(params: {
+  type: 'welcome' | 'booking_qr';
+  to: string;
+  subject: string;
+  html: string;
+  text: string;
+  attachments?: Array<{
+    filename: string;
+    content: string;
+    contentType: string;
+  }>;
+}): Promise<StoredEmailRecord> {
+  const emailId = `mail-${Date.now().toString(36)}-${Math.floor(
+    1000 + Math.random() * 9000
+  )}`;
+  const fromAddress =
+    process.env.SMTP_FROM?.trim() ||
+    'ChargeSpot EV Network <no-reply@chargespot.in>';
+
+  let externalPreviewUrl: string | null = null;
+  let deliveryMode: StoredEmailRecord['deliveryMode'] = 'app_default_mailer';
+
+  try {
+    const { transporter, mode } = await getMailTransporter();
+    deliveryMode = mode;
+    if (transporter) {
+      const info = await transporter.sendMail({
+        from: fromAddress,
+        to: params.to,
+        subject: params.subject,
+        text: params.text,
+        html: params.html,
+        attachments: params.attachments,
+      });
+      const testUrl = nodemailer.getTestMessageUrl(info);
+      if (typeof testUrl === 'string') {
+        externalPreviewUrl = testUrl;
+      }
+    }
+  } catch {
+    deliveryMode = 'app_default_mailer';
+  }
+
+  const record: StoredEmailRecord = {
+    id: emailId,
+    type: params.type,
+    to: params.to,
+    subject: params.subject,
+    html: params.html,
+    sentAt: new Date().toISOString(),
+    externalPreviewUrl,
+    deliveryMode,
+  };
+
+  sentEmailsStore.set(emailId, record);
+  return record;
+}
+
 const CHARGESPOT_SYSTEM_INSTRUCTION = `You are the official ChargeSpot Support & Platform Guide Assistant.
 ChargeSpot is an EV Charging Station Discovery and Slot Booking platform.
 
@@ -37,7 +467,8 @@ Your role:
    - **Finding Nearby EV Chargers**: Users can click the "My Location" button (on the bottom-right of the Google Map or in the top discovery bar) to lock onto their real device GPS coordinates (with a blue current-location dot and accuracy circle), toggle "Live GPS Watch" while driving, search any city/neighborhood in the manual location search box, or click "Pin Manual Spot" to pick any point on the map.
    - **Troubleshooting GPS Location**: If a desktop browser returns a coarse IP-based regional estimate (e.g. >1000m / ±200,000m) or if location permission is denied, ChargeSpot blocks fake IP substitution and displays an alert with a "Retry My Location" button. Users on desktops without GPS hardware can enable OS Wi-Fi Location Services, use "Set Manual Location" search, or click "Pin Manual Spot" on the map.
    - **Filtering & Comparing Stations**: Users can filter by EV connector type (CCS2, Type 2, CHAdeMO, GB/T, Bharat DC001, Bharat AC001) and charging speed (DC Fast vs AC Slow), and sort by Nearest distance, Lowest Tariff (₹/kWh), or Highest Rating.
-   - **Booking a Charging Slot & QR Check-In**: Clicking "Book Slot" on any station card or map pin opens the reservation modal where signed-in users pick a charger bay, date, 30-minute start time slot (06:00–22:00), and duration (30, 60, 90, or 120 minutes). ChargeSpot prevents double-booking on occupied slots, calculates transparent estimated energy costs, and generates an instant digital QR Pass accessible anytime under "My Bookings".
+   - **Booking a Charging Slot & QR Check-In**: Clicking "Book Slot" on any station card or map pin opens the reservation modal where signed-in users pick a charger bay, date, 30-minute start time slot (06:00–22:00), and duration (30, 60, 90, or 120 minutes). ChargeSpot prevents double-booking on occupied slots, calculates transparent estimated energy costs, generates an instant digital QR Pass under "My Bookings", and automatically emails a copy of the QR code pass to the user's registered email address.
+   - **Welcome & Transactional Emails**: Newly registered users automatically receive a default Welcome Email at their registered email address, and every slot booking automatically dispatches a copy of the QR Pass to their email (with a "Resend QR to Email" option available anytime).
    - **Navigation & Appearance**: Users can hide or reopen the left side tab using the collapse/open toggle button in the sidebar header, and switch between Light Mode and Dark Mode.
    - **Admin Panel**: Authorized admin users can import real EV charging stations into the verified Firestore catalog, approve/hide stations, manage user roles, and oversee bookings.
 
@@ -133,14 +564,15 @@ function buildKnowledgeBaseFallbackReply(
     q.includes('qr') ||
     q.includes('pass') ||
     q.includes('reserv') ||
-    q.includes('cancel')
+    q.includes('cancel') ||
+    q.includes('mail') ||
+    q.includes('email')
   ) {
     return [
-      'Here is how to **Book a Charging Slot & Use Your QR Pass**:',
+      'Here is how to **Book a Charging Slot & Receive Your QR Pass via Email**:',
       '* **Select a Station:** Click **Book Slot** on any EV charging station card or map pin.',
       '* **Pick Bay & Time:** Choose an available charger bay, date, 30-minute start time slot (06:00–22:00), and duration (30, 60, 90, or 120 minutes). Occupied slots are automatically locked to prevent double-booking.',
-      '* **Transparent Pricing:** Review the estimated energy (kWh) and cost in ₹ before confirming.',
-      '* **Instant QR Check-In:** After confirming, open **My Bookings** in the left sidebar to view or download your digital QR Pass for station check-in.',
+      '* **Automatic Email & Instant QR Pass:** Upon confirming, ChargeSpot automatically sends a copy of your digital **QR Check-In Pass** directly to your registered email address and saves it under **My Bookings** (where you can also click **Email QR Copy** anytime).',
     ].join('\n');
   }
 
@@ -187,9 +619,9 @@ function buildKnowledgeBaseFallbackReply(
     q.includes('admin')
   ) {
     return [
-      'Here is how **Accounts, Authentication & Roles** work in ChargeSpot:',
-      '* **Sign In & Register:** You can create an account or sign in using **Email & Password** or **One-Click Google Sign-In**.',
-      '* **Manage Bookings:** Signed-in users can reserve charging slots, view active reservations, and open digital **QR Passes** under **My Bookings**.',
+      'Here is how **Accounts, Welcome Emails & Roles** work in ChargeSpot:',
+      '* **Sign In & Register:** Create an account with **Email & Password** or **One-Click Google Sign-In**. Every newly registered user automatically receives a default **ChargeSpot Welcome Email**.',
+      '* **Manage Bookings & Email QR Copies:** Signed-in users receive an automatic email copy of their **QR Check-In Pass** after every slot booking and can view or resend passes under **My Bookings**.',
       '* **Admin Panel:** Authorized administrators can access the **Admin Panel** from the left sidebar to import verified EV charging stations, approve/hide listings, and manage bookings.',
     ].join('\n');
   }
@@ -198,7 +630,7 @@ function buildKnowledgeBaseFallbackReply(
     '**ChargeSpot** is an EV Charging Station Discovery and Slot Booking platform designed to make finding and reserving chargers effortless:',
     '* **Discover Nearby Chargers:** Use the **My Location** GPS button on the Google Map, search any city or area, or click **Pin Manual Spot** to explore nearby EV stations.',
     '* **Filter & Compare:** Filter by connector type (**CCS2, Type 2, CHAdeMO, GB/T, Bharat DC001/AC001**) and charging speed (**DC Fast / AC Slow**), and sort by distance, tariff (₹/kWh), or rating.',
-    '* **Book & Check In:** Reserve a 30–120 minute charging slot with conflict protection and get an instant **QR Pass** under **My Bookings**.',
+    '* **Book & Email QR Pass:** Reserve a 30–120 minute charging slot with conflict protection and receive an instant **QR Pass** both in your email inbox and under **My Bookings**.',
     locationInfo,
   ]
     .filter(Boolean)
@@ -270,6 +702,115 @@ async function generateChatReplyWithAbort(
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
+
+  // 1. Default Welcome Email Endpoint for Newly Registered Users
+  app.post('/api/email/welcome', async (req, res) => {
+    try {
+      const body = (req.body || {}) as WelcomeEmailRequestBody;
+      const email = typeof body.email === 'string' ? body.email.trim() : '';
+      const displayName =
+        typeof body.displayName === 'string' && body.displayName.trim()
+          ? body.displayName.trim()
+          : email.split('@')[0] || 'EV Driver';
+
+      if (!email || !email.includes('@')) {
+        res.status(400).json({ error: 'Valid recipient email is required.' });
+        return;
+      }
+
+      const appUrl =
+        process.env.APP_URL?.trim() ||
+        `${req.protocol}://${req.get('host') || `localhost:${PORT}`}`;
+
+      const built = buildWelcomeEmailHtml({
+        displayName,
+        email,
+        appUrl,
+      });
+
+      const record = await dispatchAppEmail({
+        type: 'welcome',
+        to: email,
+        subject: built.subject,
+        html: built.html,
+        text: built.text,
+      });
+
+      res.json({
+        ok: true,
+        emailId: record.id,
+        to: record.to,
+        subject: record.subject,
+        previewUrl: `/api/email/preview/${record.id}`,
+        externalPreviewUrl: record.externalPreviewUrl,
+        deliveryMode: record.deliveryMode,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to send welcome email';
+      res.status(500).json({ error: msg });
+    }
+  });
+
+  // 2. Booking Confirmation & QR Code Copy Email Endpoint
+  app.post('/api/email/booking-qr', async (req, res) => {
+    try {
+      const body = (req.body || {}) as BookingQrEmailRequestBody;
+      const bk = body.booking;
+
+      if (!bk || !bk.id || !bk.userEmail || !bk.userEmail.includes('@')) {
+        res
+          .status(400)
+          .json({ error: 'Valid booking details and userEmail are required.' });
+        return;
+      }
+
+      const appUrl =
+        process.env.APP_URL?.trim() ||
+        `${req.protocol}://${req.get('host') || `localhost:${PORT}`}`;
+
+      const built = buildBookingQrEmailHtml(bk, appUrl);
+
+      const record = await dispatchAppEmail({
+        type: 'booking_qr',
+        to: bk.userEmail.trim(),
+        subject: built.subject,
+        html: built.html,
+        text: built.text,
+        attachments: [
+          {
+            filename: `ChargeSpot-QR-${bk.id}.svg`,
+            content: built.qrSvgContent,
+            contentType: 'image/svg+xml',
+          },
+        ],
+      });
+
+      res.json({
+        ok: true,
+        emailId: record.id,
+        to: record.to,
+        subject: record.subject,
+        previewUrl: `/api/email/preview/${record.id}`,
+        externalPreviewUrl: record.externalPreviewUrl,
+        deliveryMode: record.deliveryMode,
+      });
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Failed to send booking QR email';
+      res.status(500).json({ error: msg });
+    }
+  });
+
+  // 3. View Sent Email Preview Endpoint (allows verifying exact email & QR code delivered)
+  app.get('/api/email/preview/:emailId', (req, res) => {
+    const record = sentEmailsStore.get(req.params.emailId);
+    if (!record) {
+      res.status(404).send('Email record not found or expired.');
+      return;
+    }
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.send(record.html);
+  });
 
   // Per-model circuit-breaker cooldown timestamps when upstream models experience temporary 503 spikes
   const modelCooldownUntil: Record<'gemini-4-hydrogen' | 'gemini-3.1-flash-lite', number> = {

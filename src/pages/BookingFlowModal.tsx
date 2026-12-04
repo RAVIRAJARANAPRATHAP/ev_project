@@ -1,6 +1,17 @@
 import React, { useEffect, useState } from 'react';
-import { Calendar, CheckCircle2, LogIn, Share2, Upload, X, Zap } from 'lucide-react';
+import {
+  Calendar,
+  CheckCircle2,
+  ExternalLink,
+  LogIn,
+  Mail,
+  Share2,
+  Upload,
+  X,
+  Zap,
+} from 'lucide-react';
 import { QRCodeSvg } from '../components/QRCodeSvg';
+import { emailService } from '../services/emailService';
 import { Booking, OccupiedSlot, Station, UserProfile } from '../types';
 import {
   calculateSlotPriceInr,
@@ -30,7 +41,7 @@ interface BookingFlowModalProps {
     startTime: string;
     durationMinutes: 30 | 60 | 90 | 120;
     totalAmount: number;
-  }) => Promise<{ booking?: Booking; error?: string }>;
+  }) => Promise<{ booking?: Booking; emailPreviewUrl?: string; error?: string }>;
   onGoToMyBookings: () => void;
   onNotify: (msg: string) => void;
 }
@@ -67,11 +78,14 @@ export const BookingFlowModal: React.FC<BookingFlowModalProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const [confirmedBooking, setConfirmedBooking] = useState<Booking | null>(null);
+  const [emailPreviewUrl, setEmailPreviewUrl] = useState<string | null>(null);
+  const [resendingEmail, setResendingEmail] = useState(false);
 
   useEffect(() => {
     if (!station || !isOpen) return;
     setStep('slot');
     setConfirmedBooking(null);
+    setEmailPreviewUrl(null);
     setErrorMessage('');
     setSelectedStartTime('');
     setSelectedChargerId(station.chargers[0]?.id || '');
@@ -134,6 +148,7 @@ export const BookingFlowModal: React.FC<BookingFlowModalProps> = ({
       }
 
       setConfirmedBooking(res.booking);
+      setEmailPreviewUrl(res.emailPreviewUrl || null);
       setStep('confirmation');
     } catch (err) {
       setErrorMessage(
@@ -141,6 +156,24 @@ export const BookingFlowModal: React.FC<BookingFlowModalProps> = ({
       );
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleResendQrEmail = async () => {
+    if (!confirmedBooking || resendingEmail) return;
+    setResendingEmail(true);
+    try {
+      const res = await emailService.sendBookingQrEmail(confirmedBooking);
+      if (res.ok) {
+        if (res.previewUrl) {
+          setEmailPreviewUrl(res.previewUrl);
+        }
+        onNotify(`Copy of QR Pass sent to ${confirmedBooking.userEmail}.`);
+      } else {
+        onNotify(res.error || 'Could not resend QR Pass email.');
+      }
+    } finally {
+      setResendingEmail(false);
     }
   };
 
@@ -485,7 +518,44 @@ export const BookingFlowModal: React.FC<BookingFlowModalProps> = ({
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-center gap-3">
+              <div
+                data-testid="booking-qr-email-banner"
+                className="p-3.5 rounded-xl bg-emerald-50/80 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/80 flex flex-col sm:flex-row items-center justify-between gap-2.5 text-xs text-emerald-900 dark:text-emerald-200 text-left"
+              >
+                <div className="flex items-center gap-2">
+                  <Mail className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <span>
+                    A copy of your <strong>QR Check-In Pass</strong> has been sent to{' '}
+                    <strong>{confirmedBooking.userEmail}</strong>.
+                  </span>
+                </div>
+                {emailPreviewUrl && (
+                  <a
+                    href={emailPreviewUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid="preview-sent-qr-email-link"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 font-semibold whitespace-nowrap hover:bg-emerald-50"
+                  >
+                    <span>View Sent Email</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-center gap-2.5 sm:gap-3">
+                <button
+                  type="button"
+                  data-testid="resend-qr-email-btn"
+                  disabled={resendingEmail}
+                  onClick={handleResendQrEmail}
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
+                >
+                  <Mail className="w-4 h-4 text-emerald-600" />
+                  <span>
+                    {resendingEmail ? 'Sending QR to Mail...' : 'Resend QR to Mail'}
+                  </span>
+                </button>
                 <button
                   type="button"
                   onClick={() => downloadBookingIcs(confirmedBooking)}

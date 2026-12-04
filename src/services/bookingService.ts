@@ -18,6 +18,7 @@ import {
 } from '../firebase';
 import { Booking, ConnectorType, OccupiedSlot, Station, UserProfile } from '../types';
 import { doIntervalsOverlap, timeToMinutes } from '../utils/calculations';
+import { emailService } from './emailService';
 
 function formatTimestamp(val: unknown): string {
   if (val instanceof Timestamp) {
@@ -122,8 +123,8 @@ export const bookingService = {
   },
 
   /**
-   * Creates a new booking atomically across /bookings/{bookingId} and /occupied_slots/{bookingId}.
-   * Validates that no active occupied slot overlaps the requested time interval.
+   * Creates a new booking atomically across /bookings/{bookingId} and /occupied_slots/{bookingId},
+   * and automatically sends a copy of the QR Check-In Pass to the user's email address.
    */
   async createBooking(params: {
     user: UserProfile;
@@ -138,7 +139,7 @@ export const bookingService = {
     durationMinutes: 30 | 60 | 90 | 120;
     totalAmount: number;
     occupiedSlots: OccupiedSlot[];
-  }): Promise<{ booking?: Booking; error?: string }> {
+  }): Promise<{ booking?: Booking; emailPreviewUrl?: string; error?: string }> {
     const reqStart = timeToMinutes(params.startTime);
     const reqEnd = reqStart + params.durationMinutes;
 
@@ -233,12 +234,18 @@ export const bookingService = {
       batch.set(doc(db, 'occupied_slots', bookingId), occupiedSlotDocData);
       await batch.commit();
 
+      const confirmedBooking: Booking = {
+        ...bookingDocData,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+
+      // Automatically send a copy of the QR Code Pass to the user's registered email
+      const emailRes = await emailService.sendBookingQrEmail(confirmedBooking);
+
       return {
-        booking: {
-          ...bookingDocData,
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-        },
+        booking: confirmedBooking,
+        emailPreviewUrl: emailRes.previewUrl,
       };
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, `bookings/${bookingId}`);
