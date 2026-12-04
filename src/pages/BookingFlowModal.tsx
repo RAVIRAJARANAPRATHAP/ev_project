@@ -168,14 +168,14 @@ export const BookingFlowModal: React.FC<BookingFlowModalProps> = ({
     >
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-2xl w-full overflow-hidden shadow-2xl my-auto">
         {/* Header */}
-        <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
-          <div>
+        <div className="px-4 sm:px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 sm:gap-4">
+          <div className="min-w-0">
             <div className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
               {station.area} · {step === 'slot' ? 'Reserve Charging Slot' : 'QR Check-In Pass'}
             </div>
             <h2
               id="booking-modal-title"
-              className="text-lg font-extrabold text-slate-900 dark:text-white"
+              className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white truncate"
             >
               {station.name}
             </h2>
@@ -185,14 +185,14 @@ export const BookingFlowModal: React.FC<BookingFlowModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close booking modal"
-            className="p-2 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+            className="p-2 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Body */}
-        <div className="p-6 max-h-[82vh] overflow-y-auto">
+        <div className="p-4 sm:p-6 max-h-[82vh] overflow-y-auto">
           {step === 'slot' && (
             <div className="space-y-5">
               {/* Unimported Station Notice */}
@@ -321,7 +321,7 @@ export const BookingFlowModal: React.FC<BookingFlowModalProps> = ({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-4 sm:grid-cols-6 gap-2 max-h-56 overflow-y-auto p-1">
+                <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 max-h-56 overflow-y-auto p-1">
                   {TIME_SLOTS.map((slotTime) => {
                     const check = isSlotOccupied({
                       stationId: station.id,

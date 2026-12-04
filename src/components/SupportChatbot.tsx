@@ -297,13 +297,13 @@ export const SupportChatbot: React.FC<SupportChatbotProps> = ({
   };
 
   return (
-    <div className="fixed bottom-16 md:bottom-5 right-4 z-40 flex flex-col items-end">
+    <div className="fixed bottom-16 md:bottom-5 right-3 sm:right-4 z-40 flex flex-col items-end max-w-[calc(100vw-1.5rem)]">
       {/* EXPANDED MULTI-TURN CHAT WINDOW */}
       {isOpen && (
         <section
           aria-label="ChargeSpot Support & Guide Assistant"
           data-testid="support-chat-panel"
-          className="mb-3 w-[360px] sm:w-[400px] max-w-[calc(100vw-2rem)] h-[520px] max-h-[75vh] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl flex flex-col overflow-hidden"
+          className="mb-3 w-[calc(100vw-1.5rem)] sm:w-[400px] max-w-[calc(100vw-1.5rem)] h-[460px] sm:h-[520px] max-h-[calc(100vh-9rem)] md:max-h-[75vh] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl flex flex-col overflow-hidden"
         >
           {/* Header */}
           <div className="px-4 py-3 bg-slate-900 dark:bg-slate-950 text-white border-b border-slate-800 flex items-center justify-between gap-2">

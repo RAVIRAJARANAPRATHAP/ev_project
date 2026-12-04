@@ -60,23 +60,23 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors duration-200"
     >
       {/* PUBLIC NAVBAR */}
-      <header className="sticky top-0 z-40 h-16 bg-white/95 dark:bg-slate-950/95 backdrop-blur border-b border-slate-200 dark:border-slate-800/80 px-4 sm:px-8">
-        <div className="max-w-7xl mx-auto h-full flex items-center justify-between gap-6">
+      <header className="sticky top-0 z-40 bg-white/95 dark:bg-slate-950/95 backdrop-blur border-b border-slate-200 dark:border-slate-800/80 px-4 sm:px-8">
+        <div className="max-w-7xl mx-auto h-16 flex items-center justify-between gap-3 sm:gap-6">
           {/* Brand */}
           <button
             type="button"
             onClick={() => scrollToSection('home')}
-            className="flex items-center gap-2.5 text-left cursor-pointer whitespace-nowrap shrink-0"
+            className="flex items-center gap-2 sm:gap-2.5 text-left cursor-pointer whitespace-nowrap shrink-0"
           >
             <div className="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center shadow-xs">
               <Zap className="w-4 h-4" />
             </div>
-            <span className="text-lg font-extrabold tracking-tight text-slate-900 dark:text-white">
+            <span className="text-base sm:text-lg font-extrabold tracking-tight text-slate-900 dark:text-white">
               Charge<span className="text-emerald-600 dark:text-emerald-400">Spot</span>
             </span>
           </button>
 
-          {/* Navigation Links */}
+          {/* Navigation Links (Desktop / Tablet) */}
           <nav
             className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-600 dark:text-slate-300"
             aria-label="Landing Navigation"
@@ -112,7 +112,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </nav>
 
           {/* Actions: Theme Toggle + Login + Get Started */}
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             <button
               type="button"
               onClick={onToggleTheme}
@@ -130,7 +130,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <button
                 type="button"
                 onClick={() => onNavigateRoute('/discover')}
-                className="px-4 py-2 text-xs sm:text-sm font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                className="px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
                 Open Dashboard
               </button>
@@ -139,14 +139,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <button
                   type="button"
                   onClick={() => onNavigateRoute('/login')}
-                  className="px-3.5 py-2 text-xs sm:text-sm font-semibold rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-900 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  className="px-2.5 sm:px-3.5 py-2 text-xs sm:text-sm font-semibold rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-900 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                 >
                   Login
                 </button>
                 <button
                   type="button"
                   onClick={() => onNavigateRoute('/register')}
-                  className="px-4 py-2 text-xs sm:text-sm font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white transition-colors cursor-pointer whitespace-nowrap shrink-0 shadow-xs"
+                  className="px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white transition-colors cursor-pointer whitespace-nowrap shrink-0 shadow-xs"
                 >
                   Get Started
                 </button>
@@ -154,20 +154,55 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             )}
           </div>
         </div>
+
+        {/* Mobile Section Links Strip */}
+        <nav
+          className="md:hidden flex items-center justify-between gap-2 py-2 border-t border-slate-100 dark:border-slate-900 text-xs font-medium text-slate-600 dark:text-slate-300 overflow-x-auto"
+          aria-label="Mobile Landing Navigation"
+        >
+          <button
+            type="button"
+            onClick={() => scrollToSection('home')}
+            className="px-2 py-1 rounded-md hover:text-emerald-600 dark:hover:text-emerald-400 whitespace-nowrap cursor-pointer"
+          >
+            Home
+          </button>
+          <button
+            type="button"
+            onClick={() => scrollToSection('features')}
+            className="px-2 py-1 rounded-md hover:text-emerald-600 dark:hover:text-emerald-400 whitespace-nowrap cursor-pointer"
+          >
+            Features
+          </button>
+          <button
+            type="button"
+            onClick={() => scrollToSection('how-it-works')}
+            className="px-2 py-1 rounded-md hover:text-emerald-600 dark:hover:text-emerald-400 whitespace-nowrap cursor-pointer"
+          >
+            How It Works
+          </button>
+          <button
+            type="button"
+            onClick={() => scrollToSection('about')}
+            className="px-2 py-1 rounded-md hover:text-emerald-600 dark:hover:text-emerald-400 whitespace-nowrap cursor-pointer"
+          >
+            About
+          </button>
+        </nav>
       </header>
 
       <main className="flex-1">
         {/* HERO SECTION */}
-        <section className="relative overflow-hidden py-14 sm:py-20 lg:py-24 px-4 sm:px-8 border-b border-slate-200/80 dark:border-slate-900">
-          <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
+        <section className="relative overflow-hidden py-10 sm:py-20 lg:py-24 px-4 sm:px-8 border-b border-slate-200/80 dark:border-slate-900">
+          <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-8 sm:gap-10 lg:gap-12 items-center">
             {/* Left Copy Column */}
-            <div className="lg:col-span-6 space-y-6">
+            <div className="lg:col-span-6 space-y-5 sm:space-y-6">
               <div className="text-xs font-semibold tracking-wide text-emerald-700 dark:text-lime-400">
                 EV Charging Discovery · Slot Reservation · Instant QR Check-In
               </div>
 
               <h1
-                className="text-4xl sm:text-5xl lg:text-[3.5rem] font-extrabold tracking-tight text-slate-900 dark:text-white leading-[1.08]"
+                className="text-3xl sm:text-5xl lg:text-[3.5rem] font-extrabold tracking-tight text-slate-900 dark:text-white leading-[1.08]"
                 style={{ textWrap: 'balance' }}
               >
                 Power Your Journey.{' '}
@@ -176,16 +211,16 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </span>
               </h1>
 
-              <p className="text-base sm:text-lg text-slate-600 dark:text-slate-300 leading-relaxed max-w-xl">
+              <p className="text-sm sm:text-lg text-slate-600 dark:text-slate-300 leading-relaxed max-w-xl">
                 Discover nearby EV charging stations, check availability and reserve your
                 charging slots — all in one place.
               </p>
 
-              <div className="flex flex-wrap items-center gap-3.5 pt-2">
+              <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3 sm:gap-3.5 pt-2">
                 <button
                   type="button"
                   onClick={handleFindChargersClick}
-                  className="inline-flex items-center gap-2 px-6 py-3 text-sm font-semibold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white transition-colors cursor-pointer whitespace-nowrap shadow-sm"
+                  className="inline-flex items-center justify-center gap-2 px-6 py-3 text-sm font-semibold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white transition-colors cursor-pointer whitespace-nowrap shadow-sm"
                 >
                   <span>Find Charging Stations</span>
                   <ArrowRight className="w-4 h-4" />
@@ -194,7 +229,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <button
                   type="button"
                   onClick={handleGetStartedClick}
-                  className="inline-flex items-center gap-2 px-6 py-3 text-sm font-semibold rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white hover:border-emerald-500 dark:hover:border-emerald-500 transition-colors cursor-pointer whitespace-nowrap"
+                  className="inline-flex items-center justify-center gap-2 px-6 py-3 text-sm font-semibold rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white hover:border-emerald-500 dark:hover:border-emerald-500 transition-colors cursor-pointer whitespace-nowrap"
                 >
                   <span>Get Started</span>
                 </button>

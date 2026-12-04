@@ -144,12 +144,12 @@ const StationCardItem: React.FC<StationCardItemProps> = React.memo(
             </span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:justify-end">
             <button
               type="button"
               onClick={() => onFocusOnMap(station.id)}
               title="Center map on this charging station"
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+              className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
             >
               <MapPin className="w-3 h-3 text-emerald-600" />
               <span>View on Map</span>
@@ -159,7 +159,7 @@ const StationCardItem: React.FC<StationCardItemProps> = React.memo(
                 href={station.googleMapsUri}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
               >
                 <span>Directions</span>
                 <ExternalLink className="w-3 h-3" />
@@ -168,7 +168,7 @@ const StationCardItem: React.FC<StationCardItemProps> = React.memo(
             <button
               type="button"
               onClick={() => onBook(station)}
-              className="px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white transition-colors cursor-pointer"
+              className="px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white transition-colors cursor-pointer ml-auto sm:ml-0"
             >
               Book Slot
             </button>
@@ -516,7 +516,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
               <button
                 type="button"
                 onClick={() => setViewMode('split')}
-                className={`hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md cursor-pointer ${
                   viewMode === 'split'
                     ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
                     : 'text-slate-500'
@@ -554,7 +554,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
 
         {/* Filter & Manual Location Search Controls */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
-          <div className="lg:col-span-5 relative">
+          <div className="lg:col-span-5 relative min-w-0">
             <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
@@ -573,9 +573,9 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
 
           <form
             onSubmit={handleLiveSearchSubmit}
-            className="lg:col-span-5 flex items-center gap-2"
+            className="lg:col-span-5 flex flex-col sm:flex-row items-stretch sm:items-center gap-2 min-w-0"
           >
-            <div className="relative flex-1">
+            <div className="relative flex-1 min-w-0">
               <Compass className="w-4 h-4 text-emerald-600 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
@@ -591,7 +591,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
               type="submit"
               data-testid="manual-location-search-btn"
               disabled={isFetchingLivePlaces}
-              className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white whitespace-nowrap inline-flex items-center gap-1.5 cursor-pointer"
+              className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white whitespace-nowrap inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
             >
               <Sparkles className="w-3.5 h-3.5" />
               <span>
@@ -600,7 +600,7 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
             </button>
           </form>
 
-          <div className="lg:col-span-2 flex items-center justify-end">
+          <div className="lg:col-span-2 flex items-center justify-end min-w-0">
             <select
               aria-label="Sort stations by"
               value={filters.sortBy}
@@ -688,12 +688,14 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
       </div>
 
       {/* Main Content Split View: Station List + Interactive Google Map */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-start">
         {viewMode !== 'map' && (
           <div
             className={`${
-              viewMode === 'list' ? 'lg:col-span-12' : 'lg:col-span-6'
-            } space-y-3`}
+              viewMode === 'list'
+                ? 'lg:col-span-12'
+                : 'lg:col-span-6 order-2 lg:order-1'
+            } space-y-3 min-w-0`}
           >
             {filteredStations.length === 0 ? (
               <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center space-y-3">
@@ -732,8 +734,10 @@ export const DiscoverPage: React.FC<DiscoverPageProps> = ({
         {viewMode !== 'list' && (
           <div
             className={`${
-              viewMode === 'map' ? 'lg:col-span-12' : 'lg:col-span-6'
-            } lg:sticky lg:top-6`}
+              viewMode === 'map'
+                ? 'lg:col-span-12'
+                : 'lg:col-span-6 order-1 lg:order-2'
+            } lg:sticky lg:top-6 min-w-0`}
           >
             <StationMap
               stations={filteredStations}
